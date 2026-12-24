@@ -20,6 +20,10 @@ const date = (v: unknown) => (v instanceof Timestamp ? v.toDate() : undefined);
 
 export function firestoreStore(): ApprovalStore {
   const col = () => db().collection(COLLECTION);
+  // Other ZAQSA products share this collection and mark their requests with `product`; ours have none.
+  // No limit: theirs would count toward it and could hide ours.
+  const own = async (email: string) =>
+    (await col().where("email", "==", email).get()).docs.filter((d) => !("product" in d.data()));
   return {
     async create(r) {
       const ref = await col().add({
@@ -36,8 +40,7 @@ export function firestoreStore(): ApprovalStore {
 
     async recent(email): Promise<ApprovalRequest[]> {
       // One equality filter only, so no composite index is needed; sorting happens here.
-      const snap = await col().where("email", "==", email).limit(30).get();
-      return snap.docs
+      return (await own(email))
         .map((d) => {
           const x = d.data();
           return {
@@ -54,8 +57,7 @@ export function firestoreStore(): ApprovalStore {
     },
 
     async supersede(email) {
-      const snap = await col().where("email", "==", email).limit(30).get();
-      const open = snap.docs.filter((d) => ["pending", "approved"].includes(String(d.data().status)));
+      const open = (await own(email)).filter((d) => ["pending", "approved"].includes(String(d.data().status)));
       await Promise.all(
         open.map((d) => d.ref.update({ status: "superseded", decidedAt: FieldValue.serverTimestamp() })),
       );
